@@ -122,8 +122,8 @@ func TestForwarderEndToEndDedupsAcrossRuns(t *testing.T) {
 	now := time.Now().UTC()
 	logPath := filepath.Join(logDir, now.Format("app_20060102.log"))
 	// Seed the log file with two well-formed, not-yet-sent entries.
-	content := `{"timestamp":"t","level":"INFO","log_id":"id-1","message":"one","application":"app"}` + "\n" +
-		`{"timestamp":"t","level":"INFO","log_id":"id-2","message":"two","application":"app"}` + "\n"
+	content := `{"timestamp":"t","level":"INFO","log_id":"id-1","message":"one","app":"app"}` + "\n" +
+		`{"timestamp":"t","level":"INFO","log_id":"id-2","message":"two","app":"app"}` + "\n"
 	if err := os.WriteFile(logPath, []byte(content), 0o644); err != nil {
 		t.Fatalf("failed to seed log file: %v", err)
 	}

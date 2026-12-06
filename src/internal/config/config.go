@@ -27,6 +27,11 @@ const defaultBatchMaxItems = 400
 // defaultBatchMaxBytes caps the approximate uncompressed payload size of one batch.
 const defaultBatchMaxBytes = 3 * 1024 * 1024
 
+// defaultRolloverGraceMinutes is how long after local midnight the previous
+// day's log file is still read, so lines written after the last pre-midnight
+// run are not stranded.
+const defaultRolloverGraceMinutes = 60
+
 // Config holds every setting the forwarder needs, resolved once at startup.
 type Config struct {
 	// LogDir is the plain directory containing the source application's log
@@ -50,6 +55,9 @@ type Config struct {
 	DDTags string
 	// DDHostname overrides the hostname tag on forwarded logs; empty means "unset".
 	DDHostname string
+	// RolloverGrace is how long after local midnight the previous day's log
+	// file is still scanned; zero disables the look-back.
+	RolloverGrace time.Duration
 	// BatchMaxItems is the maximum number of log items sent in one API call.
 	BatchMaxItems int
 	// BatchMaxBytes is the approximate maximum uncompressed payload size per batch.
@@ -90,6 +98,17 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("LOGS_SENT_RETENTION_DAYS must be a positive integer, got %d", retentionDays)
 	}
 
+	// Parse the post-midnight look-back window, defaulting if unset.
+	graceMinutes, err := getIntEnv("LOG_ROLLOVER_GRACE_MINUTES", defaultRolloverGraceMinutes)
+	// Surface a clear error if the value couldn't be parsed as an integer.
+	if err != nil {
+		return Config{}, err
+	}
+	// Reject a negative window; zero is allowed and disables the look-back.
+	if graceMinutes < 0 {
+		return Config{}, fmt.Errorf("LOG_ROLLOVER_GRACE_MINUTES must be zero or a positive integer, got %d", graceMinutes)
+	}
+
 	// Parse the maximum number of log items per batch, defaulting if unset.
 	batchMaxItems, err := getIntEnv("BATCH_MAX_ITEMS", defaultBatchMaxItems)
 	// Surface a clear error if the value couldn't be parsed as an integer.
@@ -122,6 +141,7 @@ func Load() (Config, error) {
 		DDService:          "",
 		DDTags:             os.Getenv("DD_LOG_TAGS"),
 		DDHostname:         os.Getenv("DD_LOG_HOSTNAME"),
+		RolloverGrace:      time.Duration(graceMinutes) * time.Minute,
 		BatchMaxItems:      batchMaxItems,
 		BatchMaxBytes:      batchMaxBytes,
 	}, nil

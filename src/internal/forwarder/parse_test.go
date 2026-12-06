@@ -89,7 +89,7 @@ func TestParseLogsDirectoryDigitsAreNotReformatted(t *testing.T) {
 	now := time.Date(2026, 9, 19, 0, 0, 0, 0, time.UTC)
 	// Write today's log file under the digit-bearing directory, containing one new entry.
 	logPath := filepath.Join(dir, "app_"+now.Format("20060102")+".log")
-	line := `{"timestamp":"t","level":"INFO","log_id":"id-1","message":"hi","application":"app"}` + "\n"
+	line := `{"timestamp":"t","level":"INFO","log_id":"id-1","message":"hi","app":"app"}` + "\n"
 	if err := os.WriteFile(logPath, []byte(line), 0o644); err != nil {
 		t.Fatalf("failed to seed log file: %v", err)
 	}
@@ -116,8 +116,8 @@ func TestParseLogsSkipsAlreadySentAndMalformedLines(t *testing.T) {
 	// Write a mix of: an already-sent entry, a new entry, a malformed line, a
 	// blank line, and a final line with no trailing newline (still being written).
 	content := "" +
-		`{"timestamp":"t","level":"INFO","log_id":"already-sent","message":"old","application":"app"}` + "\n" +
-		`{"timestamp":"t","level":"INFO","log_id":"new-1","message":"new","application":"app"}` + "\n" +
+		`{"timestamp":"t","level":"INFO","log_id":"already-sent","message":"old","app":"app"}` + "\n" +
+		`{"timestamp":"t","level":"INFO","log_id":"new-1","message":"new","app":"app"}` + "\n" +
 		"not valid json\n" +
 		"\n" +
 		`{"timestamp":"t","level":"ERROR","log_id":"partial`

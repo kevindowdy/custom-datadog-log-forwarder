@@ -10,6 +10,9 @@ import "os"
 // Import path/filepath to build test file paths.
 import "path/filepath"
 
+// Import strings to join IDs in assertions.
+import "strings"
+
 // Import testing for the standard test framework.
 import "testing"
 
@@ -39,8 +42,8 @@ func TestRunSendsNewLogsAndRecordsThemAsSent(t *testing.T) {
 
 	// Seed today's source log file with two new, well-formed entries.
 	writeLogFile(t, logDir, "app_20260919.log",
-		`{"timestamp":"t","level":"INFO","log_id":"id-1","message":"one","application":"app"}`+"\n"+
-			`{"timestamp":"t","level":"INFO","log_id":"id-2","message":"two","application":"app"}`+"\n")
+		`{"timestamp":"t","level":"INFO","log_id":"id-1","message":"one","app":"app"}`+"\n"+
+			`{"timestamp":"t","level":"INFO","log_id":"id-2","message":"two","app":"app"}`+"\n")
 
 	cfg := config.Config{
 		LogDir:             logDir,
@@ -92,7 +95,7 @@ func TestRunSecondPassSkipsAlreadySentLogs(t *testing.T) {
 	now := time.Date(2026, 9, 19, 0, 0, 0, 0, time.UTC)
 
 	writeLogFile(t, logDir, "app_20260919.log",
-		`{"timestamp":"t","level":"INFO","log_id":"id-1","message":"one","application":"app"}`+"\n")
+		`{"timestamp":"t","level":"INFO","log_id":"id-1","message":"one","app":"app"}`+"\n")
 
 	cfg := config.Config{
 		LogDir: logDir, LogFileNamePattern: "app_20060102.log",
@@ -115,7 +118,7 @@ func TestRunSecondPassSkipsAlreadySentLogs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to reopen log file: %v", err)
 	}
-	if _, err := f.WriteString(`{"timestamp":"t","level":"INFO","log_id":"id-2","message":"two","application":"app"}` + "\n"); err != nil {
+	if _, err := f.WriteString(`{"timestamp":"t","level":"INFO","log_id":"id-2","message":"two","app":"app"}` + "\n"); err != nil {
 		t.Fatalf("failed to append: %v", err)
 	}
 	f.Close()
@@ -141,8 +144,8 @@ func TestRunPersistsPartialProgressOnSendFailure(t *testing.T) {
 	now := time.Date(2026, 9, 19, 0, 0, 0, 0, time.UTC)
 
 	writeLogFile(t, logDir, "app_20260919.log",
-		`{"timestamp":"t","level":"INFO","log_id":"id-1","message":"one","application":"app"}`+"\n"+
-			`{"timestamp":"t","level":"INFO","log_id":"id-2","message":"two","application":"app"}`+"\n")
+		`{"timestamp":"t","level":"INFO","log_id":"id-1","message":"one","app":"app"}`+"\n"+
+			`{"timestamp":"t","level":"INFO","log_id":"id-2","message":"two","app":"app"}`+"\n")
 
 	cfg := config.Config{
 		LogDir: logDir, LogFileNamePattern: "app_20060102.log",
@@ -208,3 +211,117 @@ func TestRunNoNewLogsIsNotAnError(t *testing.T) {
 		t.Error("expected the sender to never be called when there is nothing to send")
 	}
 }
+
+// rolloverCfg builds a Config for the rollover-grace tests.
+func rolloverCfg(logDir, sentDir string, grace time.Duration) config.Config {
+	return config.Config{
+		LogDir: logDir, LogFileNamePattern: "app_20060102.log",
+		LogsSentDir: sentDir, LogsSentRetention: 7 * 24 * time.Hour,
+		RolloverGrace: grace, BatchMaxItems: 10, BatchMaxBytes: 1 << 20,
+	}
+}
+
+// logLine builds one valid applog-style line.
+func logLine(id string) string {
+	return `{"timestamp":"t","level":"INFO","log_id":"` + id + `","message":"m","app":"app"}` + "\n"
+}
+
+// TestRunCollectsYesterdaysStragglersJustAfterMidnight proves lines written to
+// the old day's file after the last pre-midnight run are not stranded.
+func TestRunCollectsYesterdaysStragglersJustAfterMidnight(t *testing.T) {
+	logDir, sentDir := t.TempDir(), t.TempDir()
+	cfg := rolloverCfg(logDir, sentDir, time.Hour)
+	var sent []string
+	sender := func(items []datadogV2.HTTPLogItem) error {
+		for _, it := range items {
+			sent = append(sent, it.AdditionalProperties["log_id"].(string))
+		}
+		return nil
+	}
+
+	// 23:58 on the 19th: the last run of the day sees y-1.
+	writeLogFile(t, logDir, "app_20260919.log", logLine("y-1"))
+	if _, err := Run(cfg, sender, time.Date(2026, 9, 19, 23, 58, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	// 23:59:30: the app logs one more line to the old file; no run happens.
+	writeLogFile(t, logDir, "app_20260919.log", logLine("y-1")+logLine("y-2"))
+	// 00:01 on the 20th: a new file exists too.
+	writeLogFile(t, logDir, "app_20260920.log", logLine("t-1"))
+	summary, err := Run(cfg, sender, time.Date(2026, 9, 20, 0, 1, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := "y-1,y-2,t-1"; join(sent) != want {
+		t.Errorf("sent = %v, want %s (y-1 exactly once, straggler y-2 collected)", sent, want)
+	}
+	if summary.NewLogsFound != 2 || summary.LogsSent != 2 {
+		t.Errorf("summary = %+v", summary)
+	}
+	// A repeat run inside the window must not resend anything.
+	again, err := Run(cfg, sender, time.Date(2026, 9, 20, 0, 6, 0, 0, time.UTC))
+	if err != nil || again.LogsSent != 0 {
+		t.Errorf("repeat run = %+v, err %v; want nothing sent", again, err)
+	}
+}
+
+// TestRunSkipsYesterdayOutsideTheGraceWindow proves old files are not re-read all day.
+func TestRunSkipsYesterdayOutsideTheGraceWindow(t *testing.T) {
+	logDir := t.TempDir()
+	writeLogFile(t, logDir, "app_20260919.log", logLine("old"))
+	writeLogFile(t, logDir, "app_20260920.log", logLine("new"))
+	var sent []string
+	sender := func(items []datadogV2.HTTPLogItem) error {
+		for _, it := range items {
+			sent = append(sent, it.AdditionalProperties["log_id"].(string))
+		}
+		return nil
+	}
+
+	for name, tc := range map[string]struct {
+		grace time.Duration
+		at    time.Time
+	}{
+		"after the window":   {time.Hour, time.Date(2026, 9, 20, 1, 0, 0, 0, time.UTC)},
+		"look-back disabled": {0, time.Date(2026, 9, 20, 0, 1, 0, 0, time.UTC)},
+	} {
+		sent = nil
+		if _, err := Run(rolloverCfg(logDir, t.TempDir(), tc.grace), sender, tc.at); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if join(sent) != "new" {
+			t.Errorf("%s: sent = %v, want only today's file", name, sent)
+		}
+	}
+}
+
+// TestRunForwardsTodayEvenWhenYesterdayFails proves one bad day cannot hide the other.
+func TestRunForwardsTodayEvenWhenYesterdayFails(t *testing.T) {
+	logDir, sentDir := t.TempDir(), t.TempDir()
+	writeLogFile(t, logDir, "app_20260919.log", logLine("y-1"))
+	writeLogFile(t, logDir, "app_20260920.log", logLine("t-1"))
+	var sent []string
+	sender := func(items []datadogV2.HTTPLogItem) error {
+		for _, it := range items {
+			id := it.AdditionalProperties["log_id"].(string)
+			if id == "y-1" {
+				return errors.New("datadog unavailable")
+			}
+			sent = append(sent, id)
+		}
+		return nil
+	}
+
+	summary, err := Run(rolloverCfg(logDir, sentDir, time.Hour), sender, time.Date(2026, 9, 20, 0, 1, 0, 0, time.UTC))
+
+	if err == nil || !strings.Contains(err.Error(), "2026-09-19") {
+		t.Errorf("the failing day should be named in the error, got %v", err)
+	}
+	if join(sent) != "t-1" || summary.LogsSent != 1 {
+		t.Errorf("today's logs must still go out: sent=%v summary=%+v", sent, summary)
+	}
+}
+
+// join renders a slice for compact assertions.
+func join(ids []string) string { return strings.Join(ids, ",") }

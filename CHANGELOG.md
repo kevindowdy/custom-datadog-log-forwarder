@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Structured fields written by golang-applog, python-applog and dart-applog
+  (`run_id`, `logger`, `module`, `function`, `line`, `pid`, nested `extra`) are
+  now forwarded to Datadog as custom attributes; an `exception` object is
+  translated to Datadog's standard `error.kind` / `error.message` /
+  `error.stack`. Datadog-reserved keys in a source line are never forwarded.
+- `LOG_ROLLOVER_GRACE_MINUTES` (default 60): for a while after local midnight
+  the previous day's log file is scanned too, so lines written after the last
+  pre-midnight run are no longer stranded. A failure on one day no longer
+  blocks the other.
+
+### Fixed
+- Unit-test fixtures and expectations that still used the pre-0.2.1 field
+  names (`application`) or expected `DD_LOG_SOURCE`/`DD_LOG_SERVICE` overrides
+  that were intentionally disabled, so `go test ./...` passes again.
+
 ## [0.3.0] - 2026-11-10
 
 ### Added

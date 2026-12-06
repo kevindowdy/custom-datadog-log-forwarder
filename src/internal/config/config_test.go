@@ -114,9 +114,40 @@ func TestLoadOverridesFromEnv(t *testing.T) {
 	if cfg.BatchMaxBytes != 1024 {
 		t.Errorf("BatchMaxBytes = %d, want %d", cfg.BatchMaxBytes, 1024)
 	}
-	// Verify the Datadog tag overrides were picked up.
-	if cfg.DDSource != "custom-source" || cfg.DDService != "custom-service" || cfg.DDTags != "env:test" || cfg.DDHostname != "test-host" {
+	// Verify the tag overrides that are still honoured were picked up.
+	// DD_LOG_SOURCE / DD_LOG_SERVICE are deliberately ignored since commit
+	// "update service value sent to dd to match app field in logs": service
+	// and ddsource always follow the log line's own app field.
+	if cfg.DDSource != "" || cfg.DDService != "" || cfg.DDTags != "env:test" || cfg.DDHostname != "test-host" {
 		t.Errorf("unexpected Datadog tag fields: %+v", cfg)
+	}
+}
+
+// TestLoadRolloverGrace checks the post-midnight look-back default and override.
+func TestLoadRolloverGrace(t *testing.T) {
+	setRequiredEnv(t)
+	// Unset means the one-hour default.
+	t.Setenv("LOG_ROLLOVER_GRACE_MINUTES", "")
+	cfg, err := Load()
+	if err != nil || cfg.RolloverGrace != time.Hour {
+		t.Fatalf("default grace = %v, err %v; want 1h", cfg.RolloverGrace, err)
+	}
+	// An explicit value is honoured.
+	t.Setenv("LOG_ROLLOVER_GRACE_MINUTES", "15")
+	if cfg, err = Load(); err != nil || cfg.RolloverGrace != 15*time.Minute {
+		t.Fatalf("grace = %v, err %v; want 15m", cfg.RolloverGrace, err)
+	}
+	// Zero disables the look-back.
+	t.Setenv("LOG_ROLLOVER_GRACE_MINUTES", "0")
+	if cfg, err = Load(); err != nil || cfg.RolloverGrace != 0 {
+		t.Fatalf("grace = %v, err %v; want 0", cfg.RolloverGrace, err)
+	}
+	// Negative and non-numeric values are rejected.
+	for _, bad := range []string{"-1", "soon"} {
+		t.Setenv("LOG_ROLLOVER_GRACE_MINUTES", bad)
+		if _, err := Load(); err == nil {
+			t.Errorf("LOG_ROLLOVER_GRACE_MINUTES=%q should be rejected", bad)
+		}
 	}
 }
 

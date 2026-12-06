@@ -45,6 +45,7 @@ the binary; see `.env.example`).
 | `DD_LOG_SERVICE`            | no       | (the log line's `application` field) | Overrides `service` on forwarded logs. |
 | `DD_LOG_TAGS`               | no       | —              | Comma-separated `ddtags` applied to every forwarded log. |
 | `DD_LOG_HOSTNAME`           | no       | —              | Overrides `hostname` on forwarded logs. |
+| `LOG_ROLLOVER_GRACE_MINUTES`| no       | `60`           | For this many minutes after local midnight the previous day's file is scanned too, so lines written after the last pre-midnight run are not stranded. `0` disables. |
 | `BATCH_MAX_ITEMS`           | no       | `400`          | Max log items per Datadog API call. |
 | `BATCH_MAX_BYTES`           | no       | `3145728` (3 MiB) | Approximate max uncompressed payload size per batch. |
 
@@ -52,6 +53,29 @@ the binary; see `.env.example`).
 `LOG_DIR`, so a directory name that happens to contain digits (a build
 number, a timestamp, an IP) is never misinterpreted as part of the date
 format.
+
+### Forwarding applog files (Go / Python / Dart apps)
+
+Lines written by [golang-applog](https://github.com/kevindowdy/golang-applog),
+[python-applog](https://github.com/rhody-technologies/python-applog) and
+[dart-applog](https://github.com/kevindowdy/dart-applog) share one structure,
+and every field reaches Datadog:
+
+- `timestamp`, `level`, `log_id`, `message`, `app` map as described above
+  (`app` becomes `service` and `ddsource`).
+- Every other top-level key (`run_id`, `logger`, `module`, `function`, `line`,
+  `pid`, and the nested `extra` object) is sent as a custom attribute, so
+  `@extra.request_id`, `@run_id`, `@logger` etc. are searchable and facetable.
+- An `exception` object becomes Datadog's standard `error.kind`,
+  `error.message` and `error.stack`.
+- Keys Datadog treats specially (`ddsource`, `ddtags`, `hostname`, `service`,
+  `message`, `status`) are never forwarded from the source line.
+
+Point one forwarder instance at one application's file. For golang-applog's
+default daily naming (`<app>_YYYYMMDD.jsonl`) use, for example,
+`LOG_FILE_NAME_PATTERN=readlane-backend_20060102.jsonl`. The forwarder resolves
+"today" in its own local time zone, so run the applications with
+`APPLOG_UTC=false` (or run the forwarder host in UTC) so file dates agree.
 
 ### Dedup design notes
 
